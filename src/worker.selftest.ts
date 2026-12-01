@@ -621,6 +621,12 @@ const ok = (c: boolean, m: string) => {
       '[ringotel/user] ?poll=1 skips eligibility + appAccess, so the repeat poll stays cheap');
     ok(rPoll.active === true && rPoll.ext === '100',
       '[ringotel/user] the poll still returns the status it exists to fetch');
+    // hasEmail replaces the profile page's scrape of its own email inputs, which NS 45 moved to the
+    // Security tab (every user then read as "no email" and Activate greyed out). The poll omits it.
+    ok(typeof rFresh.hasEmail === 'boolean',
+      '[ringotel/user] a full read reports hasEmail from the NS record');
+    ok(rPoll.hasEmail === undefined,
+      '[ringotel/user] the poll omits hasEmail (unknown), so the client never blocks on it');
     // An older cached client that only knows `fresh=1` therefore pays for reads it discards, rather than
     // losing controls it needs. That is the right way round to be wrong during a rollout.
     ok(rFresh.age === 0, '[ringotel/user] a fresh read reports age 0 (the data is current, and says so)');

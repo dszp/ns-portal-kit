@@ -774,6 +774,9 @@ function appsUl(){return document.getElementById('app-menu-list')}
 // builder would end up offering to hide an entry from an element nothing else touches.
 function menuUl(n){return n==='apps'?appsUl():n==='account'?acctUl():n==='management'?mgmtUl():null}
 function mgmtUl(){
+// NS 45 gives the menu an id, the sibling of the Apps menu's app-menu-list (probe, 2026-11-30). Prefer it;
+// the label match below stays for portals that predate it or rename the toggle.
+var g=document.getElementById('admin-menu-list');if(g)return g;
 var ts=document.querySelectorAll('a.dropdown-toggle[data-toggle="dropdown"]');
 for(var i=0;i<ts.length;i++){var t=ts[i];
 if(!/^management$/i.test((t.textContent||'').replace(/\s+/g,' ').trim()))continue;
@@ -1024,7 +1027,12 @@ var seg=decodeURIComponent((location.pathname.split('/').pop()||''));var m=seg.m
 var q=document.querySelectorAll('span.uneditable-input');for(var k=0;k<q.length;k++){var t=(q[k].textContent||'').trim();if(/^\d{3,6}$/.test(t))return t}
 if(masq())return window.sub_user!=null?(''+window.sub_user):'';
 }catch(e){}return ''}
-function profEmail(){try{for(var i=0;i<10;i++){var f=document.getElementById('UserEmailAddress'+i);if(f&&f.value&&f.value.trim())return f.value.trim()}var q=document.querySelectorAll('input[name^="data[User][email_address]"]');for(var k=0;k<q.length;k++){if(q[k].value&&q[k].value.trim())return q[k].value.trim()}}catch(e){}return ''}
+// Where the App Status block goes: directly before the Profile tab's "Caller ID Information" fieldset.
+// No anchor => no block. NS 45 split the profile into Profile and Security tabs that load as separate
+// pages, both under .profile-panel-main; the old append-to-panel fallback put a second copy below the
+// Security tab's Save bar, and hookSave bound that Save too. Saying less on an unrecognised page beats
+// guessing where to write.
+function actAnchor(panel){var lgs=panel.querySelectorAll('legend');for(var i=0;i<lgs.length;i++){if(/caller id/i.test(lgs[i].textContent||'')){var a=lgs[i].closest('fieldset')||lgs[i];return a.parentNode?a:null}}return null}
 // On Save we only RECORD the intent (a cross-origin POST fired during the Save reload gets cancelled).
 // The reloaded page (stable, no navigation) fires the actual write via jpost — see actSection phase 2.
 function actSave(d,ext,on){setPend(d,ext,on)}
@@ -1038,7 +1046,7 @@ for(var i=0;i<bs.length;i++){var b=bs[i],t=(b.textContent||b.value||'').trim();i
 }
 // Pending-submission placeholder: we just Saved a change; show "Loading status…" (not the stale cached
 // value) while the write + poll resolve, then rebuild with the true status.
-function actLoading(panel,d,ext,email,r,pend){
+function actLoading(panel,d,ext,r,pend){
 var fs=document.createElement('div');fs.id='_svx_act';fs.style.marginTop='20px';
 var lg=document.createElement('legend');lg.textContent=_KC.label+' Status';fs.appendChild(lg);
 var cl=document.createElement('label');cl.className='control-label';cl.textContent='Status';
@@ -1047,23 +1055,22 @@ var wc=document.createElement('label');wc.className='checkbox';
 var sp=document.createElement('span');sp.textContent='Loading updated activation status…';sp.style.cssText='color:#888;font-style:italic';
 wc.appendChild(sp);cc.appendChild(wc);
 fs.appendChild(cl);fs.appendChild(cc);
-var anchor=null,lgs=panel.querySelectorAll('legend');for(var i=0;i<lgs.length;i++){if(/caller id/i.test(lgs[i].textContent||'')){anchor=lgs[i].closest('fieldset')||lgs[i];break}}
-if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(fs,anchor);else panel.appendChild(fs);
+var anchor=actAnchor(panel);if(!anchor)return;anchor.parentNode.insertBefore(fs,anchor);
 hookSave(d,ext);
-function done(r2){rebuildAct(panel,d,ext,email,r2?{active:r2.active,status:r2.status,eligibility:r&&r.eligibility}:r)}
+function done(r2){rebuildAct(panel,d,ext,r2?{active:r2.active,status:r2.status,eligibility:r&&r.eligibility,hasEmail:r&&r.hasEmail}:r)}
 jpost('/rapp/activate',{domain:d,ext:ext,activate:pend}).then(function(){pollUntil(d,ext,pend,done)}).catch(function(){done(null)});
 }
 // One-shot outcome of a repair, shown by the NEXT render of this user's block: a repair ends in
 // rebuildAct, which throws the old block away, so a note written into it would vanish with it.
 var _repNote=null;
-function actSection(panel,d,ext,email,r,noRefresh){
+function actSection(panel,d,ext,r,noRefresh){
 if(document.getElementById('_svx_act'))return;
 // No app org bound to this domain ⇒ render NOTHING. On /rapp/user, active means "org present" (NOT
 // "user activated"), so a domain that doesn't run the app was still getting a full App Status block
 // reading "Inactive" — an app it cannot have, offered to whoever could see the profile. A degraded
 // org read lands here too, which is the right way to fail: say less rather than claim a state.
 if(!r||!r.active)return;
-if(!noRefresh){var _p=getPend(d,ext);if(_p!==null&&(!!(r&&r.status&&r.status.activated))!==_p){actLoading(panel,d,ext,email,r,_p);return}}
+if(!noRefresh){var _p=getPend(d,ext);if(_p!==null&&(!!(r&&r.status&&r.status.activated))!==_p){actLoading(panel,d,ext,r,_p);return}}
 var active=!!(r&&r.status&&r.status.activated),canAct=!!_AF.activate,canReset=!!_AF.resetPassword;
 // Only when we KNOW it will provision: a not-activated user whose app-access mode resolved to 'sso'
 // means SSO is on AND create-on-login is enabled AND they're eligible (see resolveAppAccess). Absent
@@ -1078,10 +1085,11 @@ var chk=document.createElement('input');chk.type='checkbox';chk.id='_svx_act_tgl
 var st=document.createElement('span');st.style.fontWeight='bold';st.style.marginLeft='8px';
 function setL(){if(chk.checked){st.textContent=(chk.checked===init)?'Activated':'Activate on Save (creates and emails a new password)';st.style.color='green'}else if(chk.checked===init){st.textContent=willAuto?'Inactive (will auto-activate on login)':'Inactive';st.style.color=''}else{st.textContent='Deactivate on Save (reactivation creates and emails a new password)';st.style.color='#c0392b'}}
 setL();
+var hasEmail=(r&&typeof r.hasEmail==='boolean')?r.hasEmail:null;
 var elig=r&&r.eligibility,dis=false,tip='',showForce=false;
 if(!canAct){dis=true;tip='Contact an administrator to change this.'}
 else if(masq()){dis=true;tip='Cannot change activation while masquerading.'}
-else if(!email&&!active){dis=true;tip='An email address is required to activate.'}
+else if(hasEmail===false&&!active){dis=true;tip='An email address is required to activate.'}
 else if(!active&&elig&&!elig.activatable){dis=true;tip=(elig.reasons&&elig.reasons.length)?elig.reasons.join('; '):'This user is not eligible for activation.';if(elig.tier==='soft'&&_isRes())showForce=true}
 if(dis){chk.disabled=true;wc.style.opacity='.6';st.style.opacity='.6';wc.title=tip}
 chk.addEventListener('change',setL);
@@ -1102,7 +1110,7 @@ if(x.emailed)t+=' A new app password was emailed.';
 var bad=!!x.duplicateRemains||x.verified===false;
 if(x.duplicateRemains)t+=' A duplicate record could not be removed.';
 if(x.verified===false)t+=' The record could not be confirmed. Check it before the user signs in.';
-_repNote={ext:ext,text:t,bad:bad};rebuildAct(panel,d,ext,email,r)
+_repNote={ext:ext,text:t,bad:bad};rebuildAct(panel,d,ext,r)
 }).catch(function(e){var b=e&&e.body,c=b&&b.code,s=e&&e.status;
 // Fixed panel text chosen by status/code. The server's message names the vendor and internals; it stays
 // in the response for whoever reads the network log, never on the page (same rule as Reset's text).
@@ -1113,7 +1121,7 @@ var m=c==='vendor-brick'?'This app record cannot be edited. Contact the app prov
 :s===404?'No app record was found for this user.'
 :s===403?'This user is not eligible for the app, or you cannot repair it.'
 :'Repair failed.';
-if(c==='partial'){_repNote={ext:ext,text:m,bad:true};rebuildAct(panel,d,ext,email,r);return}
+if(c==='partial'){_repNote={ext:ext,text:m,bad:true};rebuildAct(panel,d,ext,r);return}
 pb.disabled=c==='vendor-brick';pb.textContent='Repair '+_KC.label;
 var bn=document.createElement('div');bn.style.cssText='font-size:12px;margin-top:6px;color:#c0392b';bn.textContent=m;pw.appendChild(bn)})});
 pw.appendChild(pb);cc.appendChild(pw);
@@ -1121,11 +1129,12 @@ pw.appendChild(pb);cc.appendChild(pw);
 if(_repNote&&_repNote.ext===ext){var rn=document.createElement('div');rn.style.cssText='font-size:12px;margin-top:6px;color:'+(_repNote.bad?'#c0392b':'#3a7d3a');rn.textContent=_repNote.text;cc.appendChild(rn);_repNote=null}
 // Shown while masquerading, but DISABLED — matching the activation checkbox above rather than
 // vanishing. Two reasons it must not just disappear: a control that silently absents itself reads as
-// "this user cannot be reset" instead of "you cannot do this from here", and under a mask the portal
-// withholds Change Account Security entirely, so email is blank because it is UNREADABLE, not
-// because it is unset — the 'requires an email' wording below would be an outright wrong explanation.
-// Mask check therefore comes FIRST. (The server-side write is unaffected: emailForWrite() in worker.ts
-// refuses to read a masked blank as a removal.)
+// "this user cannot be reset" instead of "you cannot do this from here", and under a mask the NS read
+// can come back narrowed, so hasEmail is absent because the address is UNREADABLE, not unset — the
+// 'requires an email' wording below would be an outright wrong explanation. Mask check therefore comes
+// FIRST, and only an explicit hasEmail===false blocks. hasEmail comes from /rapp/user's NS record, not
+// the page: NS 45 moved the editable email inputs to the Security tab, so a scrape of the Profile tab
+// read every user as having no email.
 if(canReset&&active){
 var rb=document.createElement('button');rb.type='button';rb.className='btn btn-default';rb.textContent='Reset '+_KC.label+' Password';rb.style.cssText='display:block;margin-top:8px';
 // The tooltip goes on a WRAPPER, not on the button: a disabled control receives no mouse events, so its
@@ -1133,7 +1142,7 @@ var rb=document.createElement('button');rb.type='button';rb.className='btn btn-d
 // the disabled input) — without it the greyed button would explain nothing on hover.
 var rw=document.createElement('span');rw.style.display='block';var rtip='';
 if(masq()){rtip='Cannot reset the password while masquerading.'}
-else if(!email){rtip='An email address is required.'}
+else if(hasEmail===false){rtip='An email address is required.'}
 if(rtip){rb.disabled=true;rb.title=rtip;rw.title=rtip;rw.style.opacity='.6'}
 rb.addEventListener('click',function(){if(!confirm('Reset the '+_KC.label+' password and email a new one to the user?'))return;rb.disabled=true;rb.textContent='Resetting…';jpost('/rapp/resetPassword',{domain:d,ext:ext}).then(function(){rb.textContent='Password reset — emailed'}).catch(function(){rb.textContent='Reset failed';rb.disabled=false})});
 rw.appendChild(rb);cc.appendChild(rw);
@@ -1141,7 +1150,7 @@ rw.appendChild(rb);cc.appendChild(rw);
 if(showForce){
 var fb=document.createElement('button');fb.type='button';fb.textContent='Force-activate App';fb.title=tip;
 fb.style.cssText='display:block;margin-top:8px;background:#f5f5f5;color:#333;border:1px solid #e8930c;border-radius:4px;padding:4px 10px;cursor:pointer';
-fb.addEventListener('click',function(){if(!confirm('Force-activate '+_KC.label+' for this user, overriding the exclusion?'))return;fb.disabled=true;fb.textContent='Activating…';jpost('/rapp/activate',{domain:d,ext:ext,activate:true,force:true}).then(function(){pollUntil(d,ext,true,function(r2){if(r2&&r2.status&&r2.status.activated){rebuildAct(panel,d,ext,email,{active:r2.active,status:r2.status,eligibility:r&&r.eligibility})}else{fb.textContent='Activated — reload to refresh'}})}).catch(function(e){fb.disabled=false;fb.textContent='Force-activate App';alert('Force-activate failed: '+(e&&e.message?e.message:e))})});
+fb.addEventListener('click',function(){if(!confirm('Force-activate '+_KC.label+' for this user, overriding the exclusion?'))return;fb.disabled=true;fb.textContent='Activating…';jpost('/rapp/activate',{domain:d,ext:ext,activate:true,force:true}).then(function(){pollUntil(d,ext,true,function(r2){if(r2&&r2.status&&r2.status.activated){rebuildAct(panel,d,ext,{active:r2.active,status:r2.status,eligibility:r&&r.eligibility,hasEmail:r&&r.hasEmail})}else{fb.textContent='Activated — reload to refresh'}})}).catch(function(e){fb.disabled=false;fb.textContent='Force-activate App';alert('Force-activate failed: '+(e&&e.message?e.message:e))})});
 cc.appendChild(fb);
 }
 // Which app connection this record sits on -- an operator looking at a user who cannot sign in needs
@@ -1178,16 +1187,15 @@ else if(amdl.advisory){var av=document.createElement('div');av.textContent=amdl.
 abox.appendChild(awrap);
 var adv=document.createElement('div');adv.style.cssText='display:flex;gap:12px;flex-wrap:wrap;margin-top:8px';aaDownloads(adv,true);if(adv.children.length)abox.appendChild(adv);
 actl.appendChild(abox);fs.appendChild(actl)}
-var anchor=null,lgs=panel.querySelectorAll('legend');for(var i=0;i<lgs.length;i++){if(/caller id/i.test(lgs[i].textContent||'')){anchor=lgs[i].closest('fieldset')||lgs[i];break}}
-if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(fs,anchor);else panel.appendChild(fs);
+var anchor=actAnchor(panel);if(!anchor)return;anchor.parentNode.insertBefore(fs,anchor);
 hookSave(d,ext);
 }
 // After a write settles, re-read the section from /rapp/user (non-fresh: the activate/reset write
 // invalidated the org-users cache, so this returns the TRUE post-write status AND the app-access
 // projection). Gives the operator the updated user-visible message without a page reload; on a read
 // failure it falls back to the reconstructed r (status only, no message — the pre-fix behavior).
-function rebuildAct(panel,d,ext,email,fallback){
-function show(rr){var s=document.getElementById('_svx_act');if(s)s.remove();actSection(panel,d,ext,email,rr,true)}
+function rebuildAct(panel,d,ext,fallback){
+function show(rr){var s=document.getElementById('_svx_act');if(s)s.remove();actSection(panel,d,ext,rr,true)}
 jget('/rapp/user?domain='+encodeURIComponent(d)+'&ext='+encodeURIComponent(ext)).then(show,function(){show(fallback)})}
 var _actSched=false;
 function profileActivation(){
@@ -1195,7 +1203,8 @@ if(!_AF.profileStatus)return;
 if(_actSched||document.getElementById('_svx_act'))return;
 var panel=document.querySelector('.profile-panel-main');if(!panel)return;
 var d=dom();if(!d)return;var ext=profExt();if(!ext)return;
-_actSched=true;var email=profEmail();
+if(!actAnchor(panel))return;
+_actSched=true;
 // FRESH on load, not cached. The cached org-user list is ~10 minutes old and is invalidated only by
 // OUR OWN writes -- so a plain reload, or any change made elsewhere (in the Ringotel admin, or by the
 // SSO worker provisioning a user on first login), showed the pre-change state here for up to the TTL.
@@ -1203,7 +1212,7 @@ _actSched=true;var email=profEmail();
 // The bulk users LIST deliberately stays cached; it gets a visible age + refresh control instead.
 // poll=1 is NOT set, so the eligibility + app-access reads still happen -- see the two flags in
 // worker.ts's /rapp/user route.
-jget('/rapp/user?domain='+encodeURIComponent(d)+'&ext='+encodeURIComponent(ext)+'&fresh=1').then(function(r){_actSched=false;actSection(panel,d,ext,email,r)}).catch(function(){_actSched=false});
+jget('/rapp/user?domain='+encodeURIComponent(d)+'&ext='+encodeURIComponent(ext)+'&fresh=1').then(function(r){_actSched=false;actSection(panel,d,ext,r)}).catch(function(){_actSched=false});
 }
 // ── The portal's own domain-record controls: create, edit, delete ────────────────────────────────────
 //
@@ -1458,6 +1467,21 @@ for(var i=0;i<ch.length;i++){if(isSignOut(ch[i])){lo=ch[i];break}}
 var before=lo;
 if(before&&before.previousElementSibling&&/divider/.test(before.previousElementSibling.className||''))before=before.previousElementSibling;
 menuApply(u,plan,before)})}
+// Link-less Management rows (li.admin-menu-list-item, added by a third-party portal add-on on NS 45)
+// sit flush left: Bootstrap pads a row's <a>, and these rows have none. Copy the padding a sibling LINK
+// actually renders with, rather than hardcode Bootstrap's, so the rows line up under whatever the portal's
+// theme is. Rows that gain a link of their own are left alone. Cosmetic: a miss leaves the row as NS drew it.
+function mgmtIndent(){
+var u=mgmtUl();if(!u)return;
+var ref=null,k=u.children;for(var i=0;i<k.length;i++){var x=k[i].querySelector&&k[i].querySelector('a');if(x&&!/_svx/.test(k[i].className||'')){ref=x;break}}
+if(!ref)return;var cs=getComputedStyle(ref);
+for(var j=0;j<k.length;j++){var li=k[j];if(li.getAttribute('data-svxind')||!/admin-menu-list-item/.test(li.className||'')||(li.querySelector&&li.querySelector('a')))continue;
+li.setAttribute('data-svxind','1');li.style.padding=cs.paddingTop+' '+cs.paddingRight+' '+cs.paddingBottom+' '+cs.paddingLeft;li.style.lineHeight=cs.lineHeight;li.style.whiteSpace='nowrap'}
+if(!document.getElementById('svx-mgmtind')&&u.querySelector('li[data-svxind]')){var h=ddHover(),st=document.createElement('style');st.id='svx-mgmtind';
+st.textContent='#admin-menu-list>li[data-svxind]{cursor:pointer}#admin-menu-list>li[data-svxind]:hover{background-color:'+h.bg+';color:'+h.fg+'}';document.head.appendChild(st)}}
+// Those rows click via a handler on the li, and where no stylesheet styles them they show a text cursor and no hover; borrow the theme's a:hover colors.
+function ddHover(){var bg='#f5f5f5',fg='#262626',ss=document.styleSheets;for(var i=0;i<ss.length;i++){var rs;try{rs=ss[i].cssRules}catch(e){continue}if(!rs)continue;
+for(var j=0;j<rs.length;j++){var t=rs[j].selectorText||'';if(/dropdown-menu\s*>\s*li\s*>\s*a:hover/.test(t)&&rs[j].style){if(rs[j].style.backgroundColor)bg=rs[j].style.backgroundColor;if(rs[j].style.color)fg=rs[j].style.color}}}return{bg:bg,fg:fg}}
 function managementMenu(){
 if(!_AF.menuConfig)return;
 var ul=mgmtUl();if(!ul||ul.dataset.svxmgmt)return;
@@ -1974,6 +1998,7 @@ var F=[{p:/^\/portal\/home/,m:homeStatus,a:function(){return !!_AF.appStatus}},
 {p:/^\//,m:appsMenu,a:function(){return !!_AF.appAccess||!!_AF.menuConfig}},
 {p:/^\//,m:accountMenu,a:function(){return !!_AF.menuConfig}},
 {p:/^\//,m:managementMenu,a:function(){return !!_AF.menuConfig}},
+{p:/^\//,m:mgmtIndent,a:function(){return !!_AF.menuConfig}},
 {p:/^\//,m:verLine,a:function(){return !!_AF.versionLine}},
 // EVERY portal page. The predecessor this replaced gated client-side to six paths — /portal/home,
 // /portal/users*, /portal/domains, /portal/siptrunks, /portal/callhistory, /portal/inventory — and David's
@@ -2591,6 +2616,12 @@ if(CAP&&!capOn()&&!OB&&!RP)return;
 if(!_AF.status&&!CAP&&!OB&&!RP)return;
 var ul=(CAP&&!OB&&!RP)?acctUl():mgmtUl(),fallback=false;
 if(!ul){ul=acctUl();fallback=!!ul}
+// A FALLBACK IS PROVISIONAL. On NS 45 the Management dropdown can render AFTER the first pass, so a pass
+// that found no Management menu put the entries in the account menu, and a later pass (the observer runs
+// for 8s) found Management and added them there too: both menus carried them (David, 2026-11-30). Once
+// the preferred menu exists, withdraw the fallback copy before drawing. Only rows WE marked as a fallback
+// are removed -- the capture entry's deliberate account-menu home is not a fallback and is never touched.
+if(ul&&!fallback&&!(CAP&&!OB&&!RP)){var fu=acctUl();if(fu&&fu!==ul&&fu.dataset.svxspkfb){var fr=fu.querySelectorAll('li._svxspk');for(var k=0;k<fr.length;k++)fr[k].remove();delete fu.dataset.svxspkfb;delete fu.dataset.svxspk}}
 if(!ul||ul.dataset.svxspk)return;
 // ⚠️ "CAN the bar take it", not "HAS it taken it". Asking whether the button is already there is a
 // question about ORDER, and this pass runs before capBtn in _spkF — so the menu added its own copy and
@@ -2598,7 +2629,7 @@ if(!ul||ul.dataset.svxspk)return;
 // order-independent, which matters because both run again on every mutation and the interleaving is not
 // ours to control.
 if(CAP&&!OB&&!RP&&masqEnd())return;
-ul.dataset.svxspk='1';
+ul.dataset.svxspk='1';if(fallback)ul.dataset.svxspkfb='1';
 // ONE BUILDER FOR BOTH ENTRIES, so they cannot end up styled, marked or positioned differently. Bold,
 // because these are operator tools sitting among ordinary per-customer entries and should not read as
 // one of them; marked _svxspk so anything walking this menu can tell OUR rows from the portal's (the

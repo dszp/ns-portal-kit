@@ -22,6 +22,34 @@ release. The version at `/health` always matches a heading here.
 
 ## [Unreleased]
 
+## [0.10.5] — 2026-12-01
+
+### Fixed
+
+- **The portal's Management rows that have no link now look clickable.** Those rows run their click
+  from the row itself, so they showed a text cursor and no hover highlight. They now get a pointer
+  cursor and the portal's own dropdown hover colors.
+
+## [0.10.4] — 2026-11-30
+
+### Fixed
+
+- **App activation works on NetSapiens 45 user profiles.** NetSapiens 45 moved the editable email
+  fields to a new Security tab. The profile page read the email from those fields, so it treated
+  every user as having no email and disabled Activate. `GET /rapp/user` now returns `hasEmail`, read
+  from the NetSapiens user record, and the page uses that instead.
+- **The App Status section appears once, on the Profile tab.** On NetSapiens 45 a second copy
+  appeared below the Security tab's Save button. The section now renders only on a page that has the
+  Caller ID Information section, and renders nothing on any other page.
+- **Operator menu entries appear in one menu, not two.** On NetSapiens 45 the Management menu can load
+  after the first pass, so the entries first went to the account menu as a fallback, then into
+  Management as well. When Management appears, the account-menu copy is now removed.
+- **The portal's Management rows that have no link are now indented to line up with the rest.** On
+  NetSapiens 45, some rows (`li.admin-menu-list-item`) have no link inside, so Bootstrap's link padding
+  didn't reach them and they sat at the left edge. They now get the padding of a neighbouring link.
+  The Management menu is also now found by its NetSapiens 45 id, `admin-menu-list`, before falling
+  back to matching its label.
+
 ## [0.10.3] — 2026-11-24
 
 ### Changed
@@ -2515,6 +2543,8 @@ Initial public release.
   implementation is planned but **not published yet**, so that half is currently yours to write.
   Standalone mode is complete and works today.
 
+[0.10.5]: https://github.com/dszp/ns-portal-kit/compare/v0.10.4...v0.10.5
+[0.10.4]: https://github.com/dszp/ns-portal-kit/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/dszp/ns-portal-kit/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/dszp/ns-portal-kit/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/dszp/ns-portal-kit/compare/v0.10.0...v0.10.1

@@ -3630,7 +3630,13 @@ export default {
           // projection fails closed to `unavailable` on SSO, the correct degradation).
           appAccess = await computeAppAccessProjection(client, ext, domain, sharedNsUser, env, isResellerScope(auth.principal.scope), caches.default);
         }
-        return json({ active: !!active, ext, status, eligibility, ...(typeof age === 'number' ? { age } : {}), ...(appAccess ? { appAccess } : {}) }, 200, cors);
+        // Whether NS holds an email for this user, from the record the eligibility read already fetched.
+        // Omitted when unknown (poll, failed read, or a narrowed record with no email field at all), so the
+        // client blocks Activate/Reset only on a definite "no address" — the same three-state rule as
+        // emailForWrite. The profile page used to scrape this from its own inputs; NS 45 moved them to
+        // the Security tab.
+        const hasEmail = sharedNsUser && hasEmailField(sharedNsUser) ? !!nsUserToElig(sharedNsUser, ext, 0).email : undefined;
+        return json({ active: !!active, ext, status, eligibility, ...(typeof hasEmail === 'boolean' ? { hasEmail } : {}), ...(typeof age === 'number' ? { age } : {}), ...(appAccess ? { appAccess } : {}) }, 200, cors);
       }
 
       // ── Self-service (own-account) routes ────────────────────────────────────────────

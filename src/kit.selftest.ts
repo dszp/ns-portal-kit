@@ -116,6 +116,8 @@ const basic = mkTok({ sub: '100@acme.example', user_scope: 'Basic User', domain:
     ok(body.includes('user-toolbar') && body.includes('/rapp/org') && body.includes('svx-appcol') && body.includes('Call Flow Diagram'), '[bundle] folded features present (banner + columns + call-flow)');
     ok(body.includes('/rapp/activate') && body.includes('/rapp/resetPassword') && body.includes('profile-panel-main') && body.includes('jpost'), '[bundle] profile activation feature folded (activate + reset + jpost)');
     ok(body.includes('force:true') && body.includes('Force-activate') && body.includes('_isRes'), '[bundle] reseller runtime force-activate override present');
+    ok(!body.includes('UserEmailAddress') && body.includes('hasEmail===false'), '[bundle] activation reads hasEmail from /rapp/user, not the page (NS 45 moved the email inputs to the Security tab)');
+    ok(!body.includes('panel.appendChild(fs)') && body.includes('function actAnchor('), '[bundle] App Status renders only before the Caller ID fieldset — no fallback append, so the Security tab gets no copy');
     ok(body.includes('repair:true') && body.includes('/rapp/repair'), '[bundle] reseller _AF: repair on, route folded');
     ok(body.includes("'Repair '+_KC.label"), '[bundle] repair button is white-labeled through _KC.label');
     ok(!/Repair failed: '\+\(\(b&&b\.error/.test(body) && body.includes('Repair did not finish. Run Repair again.'), '[bundle] repair failures show neutral panel text, never the server message');
@@ -181,6 +183,8 @@ const basic = mkTok({ sub: '100@acme.example', user_scope: 'Basic User', domain:
     ok(allSelf.includes('"appBase":""'), '[self] appBase STRIPPED from the self bundle (KIT_SELF_BODY never uses it; not disclosed to every ns_t)');
     let sOk = true; try { new Script(allSelf); } catch { sOk = false; }
     ok(sOk, '[self] emitted self bundle compiles (String.raw kept regex backslashes)');
+    ok(allSelf.includes('function mgmtIndent(') && allSelf.includes('m:mgmtIndent') && allSelf.includes("getElementById('admin-menu-list')"), '[bundle] Management menu found by its NS 45 id, and its link-less portal rows get a sibling link\'s padding');
+    ok(allSelf.includes('function ddHover(') && allSelf.includes('#admin-menu-list>li[data-svxind]{cursor:pointer}') && allSelf.includes('li[data-svxind]:hover'), '[bundle] link-less Management rows get a pointer cursor and the theme\'s dropdown hover colors');
     const minSelf = buildSelfBundle(['me.appStatus'], baseEnv);
     ok(minSelf.includes('appStatus:true') && minSelf.includes('devices:false') && minSelf.includes('resetPassword:false'), '[self] appStatus-only tier: devices/reset off');
     const SELF_BRAND_PROBE = 'ZZ-SELF-BRAND-PROBE-4482';
@@ -506,6 +510,8 @@ const basic = mkTok({ sub: '100@acme.example', user_scope: 'Basic User', domain:
     ok(/ul\.insertBefore\(li,\s*ul\.firstChild\)/.test(spkMenuBody), '[spk] the menu entry is PREPENDED, so its position is deterministic');
     ok(!/ul\.appendChild\(li\)/.test(spkMenuBody), '[spk] and never appended — appending raced managementMenu for position');
     ok(/fontWeight\s*=\s*'600'/.test(spkMenuBody), '[spk] the entry is bold — an operator tool among per-customer entries');
+    ok(/if\(fallback\)ul\.dataset\.svxspkfb='1'/.test(spkMenuBody) && /fu\.dataset\.svxspkfb/.test(spkMenuBody) && /querySelectorAll\('li\._svxspk'\)/.test(spkMenuBody),
+      '[spk] an account-menu FALLBACK copy is marked and withdrawn once Management renders (NS 45 draws it late, so both menus carried the entries)');
     ok(js.includes('function mgmtUl('), '[spk] it carries the SHARED Management-menu anchor, not a copy');
     ok((js.match(/function mgmtUl\(/g) || []).length === 1, '[spk] exactly one definition of the anchor');
     ok(js.includes('/kit/status'), '[spk] it fetches the console document');
