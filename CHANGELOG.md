@@ -22,6 +22,12 @@ release. The version at `/health` always matches a heading here.
 
 ## [Unreleased]
 
+## [0.10.6] — 2026-12-01
+
+### Changed
+
+- **A user reset in NetSapiens no longer stays listed in Ringotel** (`NS_EVENTS_OFFBOARD=delete`). Once *Reset User* has stripped the name and nobody new has been named on the extension, every Ringotel record there is deleted, as for a deleted user, so people on the domain stop seeing the departed name in the app directory. This includes records an earlier run deactivated. When the extension is set up for someone again, the directory reconcile creates their record. A reset account that already carries the next person's name is still only deactivated, and the re-read before each write decides which case applies. `deactivate` mode is unchanged.
+
 ## [0.10.5] — 2026-12-01
 
 ### Fixed
@@ -2543,6 +2549,7 @@ Initial public release.
   implementation is planned but **not published yet**, so that half is currently yours to write.
   Standalone mode is complete and works today.
 
+[0.10.6]: https://github.com/dszp/ns-portal-kit/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/dszp/ns-portal-kit/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/dszp/ns-portal-kit/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/dszp/ns-portal-kit/compare/v0.10.2...v0.10.3

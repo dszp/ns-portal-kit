@@ -1499,6 +1499,31 @@ export function authorisesDeactivation(read: NsUserReadResult): boolean {
 }
 
 /**
+ * A reset account nobody has been named on yet: `reset` AND no display name. Nothing of the person is
+ * left, and nobody new has arrived — so the extension's app record is the ONLY place the old name still
+ * appears, and a deactivated record is still listed in the app directory everyone else on the domain
+ * sees. Once the extension is named for the next hire it is no longer vacated, and the directory
+ * reconcile creates that person's placeholder fresh.
+ */
+export function isVacatedAccount(rec: Record<string, unknown>): boolean {
+  return isResetAccount(rec) && !nsDisplayName(rec).trim();
+}
+
+/**
+ * What offboarding does to an extension, decided from the CONFIRMING re-read — never from the list or
+ * the event that nominated it, so a name set between the two can only soften a delete to a deactivate.
+ * `null` = nothing (see {@link authorisesDeactivation}, which this agrees with on whether to act at all).
+ *
+ * `delete` mode deletes a gone extension's records and a VACATED one's; a reset account already named for
+ * the next hire is only deactivated, in every mode.
+ */
+export function offboardVerb(read: NsUserReadResult, mode: 'deactivate' | 'delete'): 'delete' | 'deactivate' | null {
+  if (!authorisesDeactivation(read)) return null;
+  const removable = read.kind === 'gone' || (read.kind === 'ok' && isVacatedAccount(read.rec));
+  return removable && mode === 'delete' ? 'delete' : 'deactivate';
+}
+
+/**
  * Whether this batch is about to lose real work to a missing Ringotel key (diagnosability fix, 2026-07-31,
  * replacing the reverted F3 — see `parseNsEventsConfig`'s doc comment). Pulled out as a pure predicate for
  * the same reason as `nsEventLimitDecision`/`authorisesDeactivation` above: testable without the network
@@ -1636,8 +1661,9 @@ function applySyncedIdentity(u: User, changed: string[], name: string, email: st
 }
 
 /**
- * Deactivate one extension's app record from the event tier, for either of the two evidences that
- * authorise it: a confirmed 404 (`ns-404`), or a NetSapiens user in `reset` state (`ns-reset`).
+ * Offboard one extension's app records from the event tier, for any of the evidences that authorise it:
+ * a confirmed 404 (`ns-404`), a reset user with no name (`ns-vacated`), or a reset user already named for
+ * the next hire (`ns-reset`). In `delete` mode the first two delete; `ns-reset` only deactivates.
  *
  * Extracted when `reset` became the second evidence. The two doors differ ONLY in what they read — the
  * writing half (locate the connection, deactivate every active record at the extension, invalidate the
@@ -1651,9 +1677,9 @@ async function offboardOneFromEvent(a: {
   env: Env; cache: Cache; nsWrite: NsWriteClient;
   org: OrgResolution & { users?: User[] };
   domain: string; ext: string; suffix: string;
-  evidence: 'ns-404' | 'ns-reset';
-  /** `NS_EVENTS_OFFBOARD` as parsed. Decides ONE thing: whether `ns-404` evidence deletes or
-   *  deactivates. `ns-reset` evidence deactivates in both modes — the account still exists. */
+  evidence: 'ns-404' | 'ns-reset' | 'ns-vacated';
+  /** `NS_EVENTS_OFFBOARD` as parsed. Decides ONE thing: whether `ns-404` / `ns-vacated` evidence deletes
+   *  or deactivates. `ns-reset` (named for the next hire) deactivates in both modes. */
   mode: 'deactivate' | 'delete';
 }): Promise<void> {
   const branches = connectionsOf(a.org);
@@ -1681,9 +1707,9 @@ async function offboardOneFromEvent(a: {
     orgid, branchid: at.branchid,
     domain: a.domain, ext: a.ext, suffix: a.suffix,
   };
-  // The evidence picks the verb, not the mode alone: `delete` mode still only DEACTIVATES a reset
-  // account, because that user exists and is about to be handed to someone new (`deleteAppRecords`).
-  const off = a.mode === 'delete' && a.evidence === 'ns-404' ? await deleteAppRecords(wopts) : await deactivateAppOnly(wopts);
+  // The evidence picks the verb, not the mode alone: `delete` mode still only DEACTIVATES a reset account
+  // that has been named for the next hire. Same rule as `offboardVerb`, which the sweep applies.
+  const off = a.mode === 'delete' && a.evidence !== 'ns-reset' ? await deleteAppRecords(wopts) : await deactivateAppOnly(wopts);
   if (off.action === 'deactivated' || off.action === 'deleted') await invalidateOrgUsers(a.cache, scopeOf(a.env), orgid);
   console.log(JSON.stringify({ msg: 'ns-event offboard', domain: a.domain, ext: a.ext, action: off.action, rtUserIds: off.rtUserIds, reason: a.evidence }));
 }
@@ -1768,7 +1794,8 @@ export async function processNsEventUsers(env: Env, cfg: NsEventsConfig, users: 
           await offboardOneFromEvent({
             env, cache, nsWrite,
             org: await resolveForWrite(env, cache, u.domain),
-            domain: u.domain, ext: u.ext, suffix: rtConfig.suffix, evidence: 'ns-reset', mode: cfg.offboard,
+            domain: u.domain, ext: u.ext, suffix: rtConfig.suffix,
+            evidence: isVacatedAccount(rec) ? 'ns-vacated' : 'ns-reset', mode: cfg.offboard,
           });
         } else {
           console.log(JSON.stringify({ msg: 'ns-event skip', domain: u.domain, ext: u.ext, reason: 'ns-reset' }));
@@ -2066,7 +2093,8 @@ async function deactivateOrphans(a: {
       // extra read, never manufacture a deactivation. Costs nothing at steady state: no orphans means
       // no confirm reads.
       const read = await readNsUser(client, domain, o.ext);
-      if (!authorisesDeactivation(read)) {
+      const verb = offboardVerb(read, mode);
+      if (!verb) {
         if (read.kind === 'ok') {
           // Loud and distinct on purpose: this IS direct evidence the NS list read was wrong —
           // truncated, filtered, stale, or otherwise incomplete — which is far more valuable than the
@@ -2087,22 +2115,26 @@ async function deactivateOrphans(a: {
         orgid, branchid,
         domain, ext: o.ext, suffix,
       };
-      // Same routing as the event tier: only `ns-gone` evidence in `delete` mode deletes. The planner
-      // nominated inactive records at gone extensions only in that mode, and `authorisesDeactivation`
-      // above confirmed the 404, so a record reaching `deleteAppRecords` has been judged gone twice.
-      const res = o.reason === 'ns-gone' && mode === 'delete' ? await deleteAppRecords(wopts) : await deactivateAppOnly(wopts);
+      // The CONFIRMING read picks the verb (`offboardVerb`): in `delete` mode a gone or vacated extension
+      // has every record deleted, so a record reaching `deleteAppRecords` was judged removable twice — by
+      // the list that nominated it and by this re-read. A vacated candidate the re-read finds already
+      // NAMED is only deactivated, and an inactive one then comes back `inactive`, untouched.
+      const res = verb === 'delete' ? await deleteAppRecords(wopts) : await deactivateAppOnly(wopts);
+      // The evidence the RE-READ found, which is what authorised the write — not the list's nomination,
+      // which can be an hour stale (a vacated extension named since reads `ns-reset`).
+      const reason: 'ns-gone' | 'ns-vacated' | 'ns-reset' = read.kind === 'gone' ? 'ns-gone' : read.kind === 'ok' && isVacatedAccount(read.rec) ? 'ns-vacated' : 'ns-reset';
       if (res.action === 'deleted') {
         deleted++;
-        console.log(JSON.stringify({ msg: 'ns-events sweep deleted', domain, branchid, ext: o.ext, reason: o.reason, rtUserIds: res.rtUserIds }));
+        console.log(JSON.stringify({ msg: 'ns-events sweep deleted', domain, branchid, ext: o.ext, reason, rtUserIds: res.rtUserIds }));
       }
       if (res.action === 'deactivated') {
         deactivated++;
-        // Per extension, with the evidence that authorised it — `ns-gone` (absent from NetSapiens) or
-        // `ns-reset` (present, stripped). The summary line below carries a count and the extension list,
+        // Per extension, with the evidence that authorised it — `ns-gone` (absent from NetSapiens),
+        // `ns-vacated` (reset, no name) or `ns-reset` (reset, already named). The summary line below carries a count and the extension list,
         // which cannot say WHY any one of them went, and the two answer different follow-ups: a reset
         // account is still there and about to be handed to someone new. Mirrors the per-extension line
         // `prepop reconcile removed` already emits for the same reason.
-        console.log(JSON.stringify({ msg: 'ns-events sweep deactivated', domain, branchid, ext: o.ext, reason: o.reason, rtUserIds: res.rtUserIds }));
+        console.log(JSON.stringify({ msg: 'ns-events sweep deactivated', domain, branchid, ext: o.ext, reason, rtUserIds: res.rtUserIds }));
       }
     } catch (e) {
       console.error(JSON.stringify({ msg: 'ns-events sweep deactivate failed', domain, branchid, ext: o.ext, error: String((e as Error)?.message ?? e).slice(0, 200) }));
@@ -2175,11 +2207,13 @@ export async function runOrphanSweep(env: Env): Promise<void> {
       // NOMINATION: `deactivateOrphans` re-reads each candidate and `authorisesDeactivation` refuses any
       // record that comes back `standard`, so a stale list row can never deactivate a live user.
       const resetExtensions = (nsRows ?? []).filter(isResetAccount).map(extOf).filter(Boolean);
+      const vacatedExtensions = (nsRows ?? []).filter(isVacatedAccount).map(extOf).filter(Boolean);
 
       // ONE budget for the whole domain — see planDomainSweep.
       const perConnection = planDomainSweep({
         nsExtensions,
         resetExtensions,
+        vacatedExtensions,
         rtUsers: org.users ?? [],
         branchids: branches.map((b) => b.branchid),
         max: cfg.sweepMax,
@@ -2222,10 +2256,12 @@ export async function runOrphanSweep(env: Env): Promise<void> {
  *
  * Domains are isolated: one domain's failure never stops the rest.
  *
- * Runs CONCURRENTLY with `runOrphanSweep` rather than after it, and the two cannot collide: the sweep
- * acts only on `status === 1` records and this acts only on placeholders, so no record is in both sets.
- * Nor can a stale read cross them — a record the sweep has just deactivated keeps its `authname`, which
- * makes it a tombstone here, and a tombstone is never removed.
+ * Runs CONCURRENTLY with `runOrphanSweep` rather than after it. In `deactivate` mode the two cannot
+ * collide: the sweep acts only on `status === 1` records and this acts only on placeholders. In `delete`
+ * mode they can both reach one PLACEHOLDER — at a gone extension, or at a vacated one this removes as
+ * ineligible — and the slower `deleteUser` fails. That is harmless: the record is gone either way, the
+ * failure is logged, and any sibling the sweep skipped is picked up next hour. They never fight: neither
+ * creates anything at a gone or vacated extension.
  */
 export async function runDirectoryReconcile(env: Env): Promise<void> {
   const rtConfig = resolveRingotelConfig(env);

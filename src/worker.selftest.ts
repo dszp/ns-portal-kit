@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveFlow, fetchDomainSnapshot, NsClient, NsApiError, can, toPrincipal, type Snapshot } from '@dszp/netsapiens-lib';
 import { indexRefreshLockKey, invalidateOrgUsers, orgParamsKey, prepopLockKey, releasePrepopLock, scopeOf, takePrepopLock } from './ringotel.js';
 import { domainHash, entryKey } from './onebill.js';
-import { authorisesDeactivation, isResetAccount, emailForWrite, nsEventLimitDecision, nsEventsMissingRingotelKey, readNsUser, processNsEventUsers, reconcileDomainDirectory, runDirectoryReconcile, runOrphanSweep, ROUTES } from './worker.js';
+import { authorisesDeactivation, isResetAccount, isVacatedAccount, offboardVerb, emailForWrite, nsEventLimitDecision, nsEventsMissingRingotelKey, readNsUser, processNsEventUsers, reconcileDomainDirectory, runDirectoryReconcile, runOrphanSweep, ROUTES } from './worker.js';
 import { resolveFeaturePolicies } from './features.js';
 import { resolveRingotelConfig } from './eligibility.js';
 import { fakeD1 } from './testkit/fakeD1.js';
@@ -1607,7 +1607,25 @@ const ok = (c: boolean, m: string) => {
     ok(!rtRpc.some((c) => c.method === 'deleteUser'), '[ns-event reset] ...and it is never DELETED — a reset account gets recycled for the next hire');
     ok(nsDeviceCalls.length === 0, '[ns-event reset] ...and no NS device is touched, let alone created, even with device repair in heal mode');
     const offLine = resetLines.find((l) => l && l.msg === 'ns-event offboard' && l.ext === '810');
-    ok(offLine?.action === 'deactivated' && offLine?.reason === 'ns-reset', '[ns-event reset] the offboard line names the reason as ns-reset, distinct from a 404');
+    ok(offLine?.action === 'deactivated' && offLine?.reason === 'ns-vacated', '[ns-event reset] a nameless reset is logged as ns-vacated, distinct from a 404');
+
+    // 9b) VACATED (reset + nameless) + offboard=delete ⇒ every record at the extension is DELETED, so the
+    // departed name stops appearing in the app directory. The next hire gets a fresh placeholder.
+    rtUsers = [{ id: 'A814', extension: '814', branchid: 'B1', status: -1, username: '814r', authname: '814r', name: 'Old Person' }];
+    rtRpc = []; nsDeviceCalls.length = 0; nsDevices = [];
+    nsUserRec = resetRec('814');
+    const vacLines = await logLines(() => processNsEventUsers(armedEnv as any, { ...baseCfg, offboard: 'delete', deviceRepair: 'heal' }, [{ domain, ext: '814' }]));
+    ok(rtRpc.some((c) => c.method === 'deleteUser' && c.params.id === 'A814'), '[ns-event reset] vacated + offboard=delete ⇒ the record is deleted, even one already deactivated');
+    const vacLine = vacLines.find((l) => l && l.msg === 'ns-event offboard' && l.ext === '814');
+    ok(vacLine?.action === 'deleted' && vacLine?.reason === 'ns-vacated', '[ns-event reset] ...logged as deleted, reason ns-vacated');
+
+    // 9c) a reset account already NAMED for the next hire + offboard=delete ⇒ deactivated, never deleted.
+    rtUsers = [{ id: 'A815', extension: '815', branchid: 'B1', status: 1, username: '815r', authname: '815r', name: 'Old Person' }];
+    rtRpc = []; nsDeviceCalls.length = 0; nsDevices = [];
+    nsUserRec = { ...resetRec('815'), 'first-name': 'New', 'last-name': 'Hire' };
+    const namedLines = await logLines(() => processNsEventUsers(armedEnv as any, { ...baseCfg, offboard: 'delete', deviceRepair: 'heal' }, [{ domain, ext: '815' }]));
+    ok(rtRpc.some((c) => c.method === 'deactivateUser' && c.params.id === 'A815') && !rtRpc.some((c) => c.method === 'deleteUser'), '[ns-event reset] named reset + offboard=delete ⇒ deactivated, NOT deleted');
+    ok(namedLines.find((l) => l && l.msg === 'ns-event offboard' && l.ext === '815')?.reason === 'ns-reset', '[ns-event reset] ...logged as ns-reset');
 
     // 10) reset + offboard=off ⇒ NOTHING is written, in either direction. The device-repair refusal is
     // independent of the offboard switch: turning offboarding off must not turn healing a reset account
@@ -1767,6 +1785,46 @@ const ok = (c: boolean, m: string) => {
     }
     ok(!rtRpc.some((c) => c.method === 'deactivateUser'), '[sweep] a candidate the re-read reports as `standard` is REFUSED — a stale list can never deactivate a live user');
     ok(errLines.some((l) => l && l.msg === 'ns-events sweep candidate still exists' && l.ext === '4010'), '[sweep] ...and the refusal is logged loudly, because it is direct evidence the list read was wrong');
+
+    // delete mode: a VACATED extension (reset + nameless) loses EVERY record, the already-deactivated
+    // one included — that record is what kept the departed name in the app directory. A reset already
+    // named for the next hire keeps the reset rule: its inactive record is not touched at all.
+    nsUsersForDomain = [
+      { user: '100', 'name-first-name': 'Live', 'name-last-name': 'Person', email: `live@${domain}`, 'account-status': 'standard' },
+      { user: '3010', 'name-first-name': '', 'name-last-name': '', email: '', 'account-status': 'reset' },
+      { user: '3020', 'name-first-name': 'New', 'name-last-name': 'Hire', email: '', 'account-status': 'reset' },
+    ];
+    rtUsers = [
+      { id: 'A100', extension: '100', branchid: 'B1', status: 1, username: '100r', authname: '100r', name: 'Live Person' },
+      { id: 'A3010', extension: '3010', branchid: 'B1', status: -1, username: '3010r', authname: '3010r', name: 'Gone Person' },
+      { id: 'A3020', extension: '3020', branchid: 'B1', status: -1, username: '3020r', authname: '3020r', name: 'Old Person' },
+    ];
+    rtRpc = [];
+    await runOrphanSweep({ ...sweepEnv, NS_EVENTS_OFFBOARD: 'delete' } as any);
+    ok(rtRpc.some((c) => c.method === 'deleteUser' && c.params.id === 'A3010'), '[sweep] delete mode: a vacated extension\'s deactivated record is DELETED');
+    ok(!rtRpc.some((c) => c.params?.id === 'A3020'), '[sweep] delete mode: a reset extension already named for the next hire is left alone');
+    ok(!rtRpc.some((c) => c.params?.id === 'A100'), '[sweep] delete mode: the live user is untouched');
+
+    // The list says vacated, the confirming re-read finds the next hire already named: the re-read wins,
+    // so the record is only deactivated — and the log names the evidence the re-read found, not the list.
+    nsUsersForDomain = [
+      { user: '100', 'name-first-name': 'Live', 'name-last-name': 'Person', email: `live@${domain}`, 'account-status': 'standard' },
+      { user: '3030', 'name-first-name': '', 'name-last-name': '', email: '', 'account-status': 'reset' },
+    ];
+    nsUserOverrides = { '3030': { user: '3030', domain, 'account-status': 'reset', 'name-first-name': 'Next', 'name-last-name': 'Hire' } };
+    rtUsers = [{ id: 'A3030', extension: '3030', branchid: 'B1', status: 1, username: '3030r', authname: '3030r', name: 'Old Person' }];
+    rtRpc = [];
+    const sweepLines: any[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { try { sweepLines.push(JSON.parse(String(a[0]))); } catch { /* not ours */ } origLog(...a); };
+    try {
+      await runOrphanSweep({ ...sweepEnv, NS_EVENTS_OFFBOARD: 'delete' } as any);
+    } finally {
+      console.log = origLog;
+      nsUserOverrides = null;
+    }
+    ok(rtRpc.some((c) => c.method === 'deactivateUser' && c.params.id === 'A3030') && !rtRpc.some((c) => c.method === 'deleteUser'), '[sweep] listed vacated but re-read NAMED ⇒ deactivated, never deleted');
+    ok(sweepLines.find((l) => l && l.msg === 'ns-events sweep deactivated' && l.ext === '3030')?.reason === 'ns-reset', '[sweep] ...and the log reason is the re-read\'s evidence (ns-reset), not the nomination');
 
     // Module-level stub state: leaving these set would serve them to every later block.
     nsUsersForDomain = null;
@@ -2090,6 +2148,22 @@ const ok = (c: boolean, m: string) => {
     ok(authorisesDeactivation({ kind: 'ok', rec: { 'account-status': 'standard' } }) === false, '[authorisesDeactivation] ok + account-status standard → false — a live user is never deactivated by a stale list');
     ok(authorisesDeactivation({ kind: 'ok', rec: { 'account-status': 'pwd reset' } }) === false, '[authorisesDeactivation] ok + account-status "pwd reset" → false — a password reset is not an offboarding');
     ok(authorisesDeactivation({ kind: 'failed' }) === false, '[authorisesDeactivation] a failed read is still false, reset or not — an unresolved read authorises nothing');
+  }
+
+  // ── offboardVerb: the CONFIRMING re-read picks delete vs deactivate, not the list that nominated it ──
+  {
+    const vacated = { 'account-status': 'reset', 'name-first-name': '', 'name-last-name': '' };
+    const named = { 'account-status': 'reset', 'name-first-name': 'New', 'name-last-name': 'Hire' };
+    ok(isVacatedAccount(vacated) === true, '[isVacatedAccount] reset + no name → vacated');
+    ok(isVacatedAccount(named) === false, '[isVacatedAccount] reset but already named for the next hire → not vacated');
+    ok(isVacatedAccount({ 'account-status': 'standard' }) === false, '[isVacatedAccount] a nameless STANDARD account is not vacated — only a reset strips a person');
+    ok(offboardVerb({ kind: 'gone' }, 'delete') === 'delete', '[offboardVerb] gone + delete mode → delete');
+    ok(offboardVerb({ kind: 'gone' }, 'deactivate') === 'deactivate', '[offboardVerb] gone + deactivate mode → deactivate');
+    ok(offboardVerb({ kind: 'ok', rec: vacated }, 'delete') === 'delete', '[offboardVerb] vacated + delete mode → delete — a deactivated record is still listed in the directory');
+    ok(offboardVerb({ kind: 'ok', rec: vacated }, 'deactivate') === 'deactivate', '[offboardVerb] vacated + deactivate mode → deactivate');
+    ok(offboardVerb({ kind: 'ok', rec: named }, 'delete') === 'deactivate', '[offboardVerb] named reset + delete mode → deactivate only — the extension is about to be someone else\'s');
+    ok(offboardVerb({ kind: 'ok', rec: { 'account-status': 'standard' } }, 'delete') === null, '[offboardVerb] a live user → nothing');
+    ok(offboardVerb({ kind: 'failed' }, 'delete') === null, '[offboardVerb] a failed read → nothing');
   }
 
   // ── isResetAccount: the whole reset rule, as one pure predicate ──────────────────────────────────

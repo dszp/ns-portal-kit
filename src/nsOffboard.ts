@@ -14,12 +14,12 @@
 
 /** One extension to deactivate, with every Ringotel record id found at it, and the evidence that made
  *  it a candidate. `ns-gone` = absent from the NetSapiens user list; `ns-reset` = present, but in
- *  `reset` state. The reason is carried rather than re-derived because the Worker logs it per extension,
+ *  `reset` state; `ns-vacated` = reset AND nameless (see {@link SweepInput.vacatedExtensions}). The reason is carried rather than re-derived because the Worker logs it per extension,
  *  and "deactivated 3" across a fleet run is an unanswerable question the next morning. */
 export interface SweepOrphan {
   ext: string;
   rtUserIds: string[];
-  reason: 'ns-gone' | 'ns-reset';
+  reason: 'ns-gone' | 'ns-reset' | 'ns-vacated';
 }
 
 export type SweepPlan =
@@ -40,6 +40,15 @@ export interface SweepInput {
    * back `standard` is refused, so a stale or mis-parsed list can never deactivate a live user.
    */
   resetExtensions: string[];
+  /**
+   * The subset of {@link resetExtensions} whose account also has NO display name — "vacated": the person
+   * has been stripped out and nobody new has been named on the extension yet. In `delete` mode these are
+   * handled like a gone extension: every record there is a candidate, because a deactivated record is
+   * still LISTED in the app directory and the people still on the domain would keep seeing the old name.
+   * A reset account that has already been named for the next hire is not vacated, and keeps the reset
+   * rule. Never widens candidacy beyond the reset set. Default `[]`.
+   */
+  vacatedExtensions?: string[];
   /** The Ringotel org's users. Org-wide, so it spans branches — hence the branchid filter below. */
   rtUsers: { id?: unknown; extension?: unknown; branchid?: unknown; status?: unknown; userid?: unknown }[];
   /** The branch bound to this NS domain. */
@@ -51,8 +60,9 @@ export interface SweepInput {
    * mode only an ACTIVE record is a candidate: an inactive one has no seat to free, and touching it
    * again is pointless. In `delete` mode every record at a gone extension is a candidate, including the
    * tombstones `deactivate` mode left behind — a person gone from NetSapiens is not meant to be listed
-   * in Ringotel at all. `ns-reset` candidates are active-only in BOTH modes: the account still exists,
-   * so the record is deactivated and kept, never deleted. Default `deactivate`.
+   * in Ringotel at all. A VACATED extension counts as gone here (see {@link vacatedExtensions}).
+   * `ns-reset` candidates (reset, but named) are active-only in BOTH modes: the record is deactivated and
+   * kept. Default `deactivate`.
    */
   mode?: 'deactivate' | 'delete';
 }
@@ -83,6 +93,8 @@ export function planOrphanSweep(input: SweepInput): SweepPlan {
   // Normalised the same way, and for the same reason: the reset set comes from the same rows as `known`,
   // so a spelling difference that made a case-variant "known" above must not also make it un-reset here.
   const reset = new Set(input.resetExtensions.map((e) => String(e).trim().toLowerCase()).filter(Boolean));
+  // Intersected with the reset set, so a mis-built vacated list can never nominate a live user.
+  const vacated = new Set((input.vacatedExtensions ?? []).map((e) => String(e).trim().toLowerCase()).filter((e) => e && reset.has(e)));
 
   // Group by extension: deactivateAppOnly acts per extension and handles every record at it, so two
   // orphaned siblings are one unit of work, not two.
@@ -107,12 +119,13 @@ export function planOrphanSweep(input: SweepInput): SweepPlan {
     // Two candidacies, one set: absent from NetSapiens, or present there in `reset` state. Everything
     // else is a live user and is left alone.
     if (known.has(key) && !isReset) continue;
-    // An inactive record is a candidate only when the extension is GONE and the mode will delete it
-    // (see `SweepInput.mode`). A reset account's inactive record is left as it is in every mode: the
-    // deactivation already happened, and a reset is not a deletion.
+    // An inactive record is a candidate only when the extension is GONE or VACATED and the mode will
+    // delete it (see `SweepInput.mode`). A named reset account's inactive record is left as it is in every
+    // mode: the deactivation already happened, and the extension is about to be someone else's.
     const gone = !known.has(key);
-    if (Number(u.status) !== 1 && !(gone && input.mode === 'delete')) continue;
-    const reason: SweepOrphan['reason'] = isReset ? 'ns-reset' : 'ns-gone';
+    const isVacated = vacated.has(key);
+    if (Number(u.status) !== 1 && !((gone || isVacated) && input.mode === 'delete')) continue;
+    const reason: SweepOrphan['reason'] = isVacated ? 'ns-vacated' : isReset ? 'ns-reset' : 'ns-gone';
     const prev = byExt.get(ext);
     byExt.set(ext, { ids: [...(prev?.ids ?? []), String(u.id)], reason: prev?.reason ?? reason });
   }
@@ -135,6 +148,8 @@ export interface DomainSweepInput {
   /** Domain-wide reset extensions — see {@link SweepInput.resetExtensions}. Carried to every connection
    *  on the same argument the extension list is: a reset account is reset on all of them. */
   resetExtensions: string[];
+  /** Domain-wide vacated extensions — see {@link SweepInput.vacatedExtensions}. */
+  vacatedExtensions?: string[];
   /** The org's users, org-wide (spans connections). */
   rtUsers: SweepInput['rtUsers'];
   /** Every connection bound to this domain. */
@@ -165,7 +180,7 @@ export function planDomainSweep(input: DomainSweepInput): ConnectionSweep[] {
   let budget = Math.max(0, input.max);
   const out: ConnectionSweep[] = [];
   for (const branchid of input.branchids) {
-    const plan = planOrphanSweep({ nsExtensions: input.nsExtensions, resetExtensions: input.resetExtensions, rtUsers: input.rtUsers, branchid, max: budget, mode: input.mode });
+    const plan = planOrphanSweep({ nsExtensions: input.nsExtensions, resetExtensions: input.resetExtensions, vacatedExtensions: input.vacatedExtensions, rtUsers: input.rtUsers, branchid, max: budget, mode: input.mode });
     out.push({ branchid, plan });
     if (plan.status === 'ok') budget -= plan.orphans.length;
   }

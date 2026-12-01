@@ -303,8 +303,9 @@ always-on in-isolate rate limiter ahead of verification. Anything unverifiable i
 
 The sync writer is deliberately narrow, and everything it may do is named by a setting. Always: **update
 identity** on an existing app record. With `NS_EVENTS_OFFBOARD` on: **deactivate** the record of a
-user NetSapiens has deleted or reset — or, in `delete` mode, **delete** a deleted user's records and still only
-deactivate a reset one — on a re-read of that user rather than on the payload.
+user NetSapiens has deleted or reset — or, in `delete` mode, **delete** the records of a deleted user or of a
+reset one with no name, and only deactivate a reset one already named for the next hire — on a re-read of
+that user rather than on the payload.
 With `RINGOTEL_PREPOP_AUTO` armed for the domain: create, rename and remove **placeholders**, through the
 same `reconcileDomainDirectory` the cron uses, and only ever records that were never active. What it never
 does is **activate** a user or de-duplicate records — because an SSO integration running beside this Worker

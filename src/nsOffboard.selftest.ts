@@ -234,6 +234,34 @@ const rt = (o: { id: string; ext: string; status?: number; branchid?: string }) 
   ok(every.join(',') === '3010,3011', 'planDomainSweep carries the reset set to every connection');
 }
 
+// ── a VACATED extension (reset AND nameless) is treated like a gone one in delete mode ──
+// "Reset User" strips the name; until someone new is named on the extension nothing of a person is left,
+// and app users must not keep seeing the old name in the directory. Deactivating (the reset rule) keeps
+// the record listed, so in `delete` mode every record there goes, as at a deleted extension.
+{
+  const rtUsers = [
+    rt({ id: 'U1', ext: '3010', status: -1 }), // the departed user's deactivated record
+    rt({ id: 'U2', ext: '3011', status: 0 }),  // a never-activated placeholder at a vacated extension
+    rt({ id: 'U3', ext: '3012', status: -1 }), // reset but already NAMED for the next hire: left alone
+    rt({ id: 'U4', ext: '3013', status: 1 }),  // vacated and still active
+  ];
+  const input = { nsExtensions: ['100', '3010', '3011', '3012', '3013'], resetExtensions: ['3010', '3011', '3012', '3013'], vacatedExtensions: ['3010', '3011', '3013'], rtUsers, branchid: 'B1', max: 200 };
+  const del = planOrphanSweep({ ...input, mode: 'delete' });
+  const got = del.status === 'ok' ? del.orphans.map((o) => `${o.ext}:${o.reason}`).join(',') : 'abort';
+  ok(got === '3010:ns-vacated,3011:ns-vacated,3013:ns-vacated', `delete mode: every record at a VACATED extension is a candidate, tagged ns-vacated; a named reset's inactive record is not (got ${got})`);
+  const deact = planOrphanSweep({ ...input, mode: 'deactivate' });
+  const got2 = deact.status === 'ok' ? deact.orphans.map((o) => `${o.ext}:${o.reason}`).join(',') : 'abort';
+  ok(got2 === '3013:ns-vacated', `deactivate mode: only the ACTIVE record at a vacated extension is a candidate (got ${got2})`);
+  const dom = planDomainSweep({ nsExtensions: input.nsExtensions, resetExtensions: input.resetExtensions, vacatedExtensions: input.vacatedExtensions, rtUsers, branchids: ['B1'], max: 200, mode: 'delete' });
+  ok(dom[0]?.plan.status === 'ok' && dom[0].plan.orphans.length === 3, 'planDomainSweep carries the vacated set to each connection');
+}
+{
+  // A vacated extension that is NOT also in the reset set is a contradiction in the inputs; the vacated
+  // set never widens candidacy beyond reset, so a mis-built list cannot nominate a live user.
+  const p = planOrphanSweep({ nsExtensions: ['3010'], resetExtensions: [], vacatedExtensions: ['3010'], rtUsers: [rt({ id: 'U1', ext: '3010', status: -1 })], branchid: 'B1', max: 200, mode: 'delete' });
+  ok(p.status === 'ok' && p.orphans.length === 0, 'a vacated extension outside the reset set is never a candidate');
+}
+
 // ── the per-DOMAIN cap is shared across connections ────────────────────────────
 {
   const nsExtensions = ['100'];

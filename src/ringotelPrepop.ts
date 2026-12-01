@@ -167,8 +167,9 @@ export function planExtensionReconcile(ns: PrepopInput | null, ext: string, rtUs
   // "Reset User" — name, email, password and devices stripped, the record left behind. Clearing a
   // placeholder's stored address from that row is a write onto an account nothing should be writing to.
   // Removal is unaffected and stays where it is (above): an INELIGIBLE user is removed whatever their
-  // name, and a reset account is never ineligible — it is recycled for the next hire, and the
-  // placeholder is what that hire activates.
+  // name, and a reset account is never ineligible. A reset account with NO name is offboarding's to
+  // clear, not this planner's: in `NS_EVENTS_OFFBOARD=delete` mode the sweep deletes every record there
+  // (`isVacatedAccount`), and this planner creates the next hire's placeholder once they are named.
   const name = (ns.name ?? '').trim();
   if (!name) return { action: 'none', ext: e, reason: 'no-name' };
   if (!ph) {
