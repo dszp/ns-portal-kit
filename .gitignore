@@ -37,3 +37,6 @@ __pycache__/
 # Claude Code per-user files: they can hold tokens copied from approved commands
 **/.claude/settings.local.json
 **/CLAUDE.local.md
+
+# opgate project manifest: names this setup's minter, zones and secret refs; kept local
+.agents/vault.json
