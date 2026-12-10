@@ -622,7 +622,7 @@ ID each — so `e911Legacy` counts the distinct numbers there, and an E911 rule 
 either model with one line. `e911Addresses` remains a countable dimension, and it is the right one only
 if you genuinely bill per dispatchable location.
 
-**Retail (OIT-supplied) product fallbacks.** Six legacy retail products carry no plan code at all, and
+**Retail (vendor-supplied) product fallbacks.** Six legacy retail products carry no plan code at all, and
 their product codes are stable, so a `productCode` rule catches whatever their plans are named without
 enumerating every one:
 
